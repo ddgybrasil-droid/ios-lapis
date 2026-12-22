@@ -4,6 +4,9 @@
 читает только первичные метаданные LP. Он не запускает код из прошивки,
 не пишет на устройство и не собирает образ.
 
+- [Проверенная разметка архива Lenovo ROW 17.5.10.096 и способ её воспроизвести](stock/README.md)
+- [Автономный Android-тест апскейлинга и времени кадра](visual/README.md)
+
 ## Исходные данные
 
 - [Конфигурация TB520FU](https://github.com/lenovo-sm8650/android_device_lenovo_TB520FU/blob/seventeen/BoardConfig.mk)
