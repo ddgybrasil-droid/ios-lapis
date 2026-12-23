@@ -1,0 +1,78 @@
+import hashlib
+import io
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+
+import compose
+import origin6
+
+
+class OriginTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.props = (b"ro.system.build.fingerprint=vivo/DPD2345/DPD2345:16/"
+                      b"BP2A.250605.031.A3/compiler260806220908:user/release-keys\n"
+                      b"ro.system.build.version.sdk=36\nro.vivo.os.build.display.id=OriginOS 6\n"
+                      b"ro.sf.lcd_density=400\n")
+
+    def test_reject_mixed_build(self):
+        for field in (b"sdk=36", b"DPD2345", b"OriginOS 6", b"density=400"):
+            with self.assertRaises(ValueError):
+                origin6.adapt("system", self.props.replace(field, b"unknown"))
+
+    def prepare(self, extra=None, missing=False):
+        archive = self.folder / "input.tar.gz"
+        regular = {origin6.PARTS["system"]: self.props,
+                   origin6.CONTEXTS["system"]: b"/.* u:object_r:rootfs:s0\n"
+                   b"/system/build\\.prop -- u:object_r:system_file:s0\n"}
+        if extra:
+            regular[extra] = b"test"
+        root = f"DPD2345_82394-{origin6.REV}-{origin6.REV}-system/system/"
+        with tarfile.open(archive, "w:gz") as tar:
+            link = tarfile.TarInfo(root + "bin")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "/system/bin"
+            tar.addfile(link)
+            for path, data in regular.items():
+                item = tarfile.TarInfo(root + path)
+                item.size = len(data)
+                tar.addfile(item, io.BytesIO(data))
+        inventory = {"system/" + k: hashlib.sha1(v, usedforsecurity=False).hexdigest()
+                     for k, v in regular.items()}
+        if missing:
+            inventory["system/system/absent"] = "0" * 40
+        origin6.normalize([(archive, "system")], self.folder / "system.tar", "system",
+                          inventory, self.folder / "system.contexts")
+
+    def test_preserve_link_and_apply_density_and_labels(self):
+        self.prepare()
+        target = self.folder / "labeled.tar"
+        origin6.label_tar(self.folder, "system", target)
+        with tarfile.open(target) as tar:
+            self.assertEqual(tar.getmember("bin").linkname, "/system/bin")
+            self.assertTrue(tar.getmember("vendor").isdir())
+            prop = tar.getmember("system/build.prop")
+            self.assertEqual(prop.pax_headers["SCHILY.xattr.security.selinux"],
+                             "u:object_r:system_file:s0\0")
+            self.assertEqual(tar.extractfile(prop).read(), self.props.replace(b"400", b"340"))
+
+    def test_reject_partial_or_unsafe_archive(self):
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.prepare(missing=True)
+        for path in ("../escape", "bin/subfile"):
+            with self.assertRaisesRegex(ValueError, "invalid path"):
+                self.prepare(path)
+
+    def test_round_trip_extent_order_and_damage(self):
+        original = self.folder / "product.img"
+        original.write_bytes(b"a" * 512 + b"b" * 512)
+        images = {"product": (original, 1024)}
+        extents = {"product_a": [(1, 0, 2, 0), (1, 0, 0, 0)]}
+        data = b"b" * 512 + bytes(512) + b"a" * 512
+        compose.compare_contents(io.BytesIO(data), images, extents)
+        with self.assertRaisesRegex(ValueError, "payload mismatch"):
+            compose.compare_contents(io.BytesIO(data[:-1]), images, extents)

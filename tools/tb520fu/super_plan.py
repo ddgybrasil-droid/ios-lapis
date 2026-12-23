@@ -28,7 +28,7 @@ def check_digest(data, offset, label):
         raise ValueError(f"invalid {label} checksum")
 
 
-def read_sizes(stream, slot=0):
+def read_layout(stream, slot=0):
     """Read a raw super image or its prefix (liblp metadata format v10)."""
     if read_at(stream, 0, 4) == b"\x3a\xff\x26\xed":
         raise ValueError("Android sparse image: convert with simg2img first")
@@ -62,20 +62,25 @@ def read_sizes(stream, slot=0):
 
     partitions = table(0, "<36sIIII")
     extents = list(table(1, "<QIQI"))
-    sizes = {}
+    layout = {}
     used = set()
     for raw_name, _, first, count, _ in partitions:
         name = raw_name.split(b"\0", 1)[0].decode("ascii")
-        if not name or name in sizes or first + count > len(extents):
+        if not name or name in layout or first + count > len(extents):
             raise ValueError("invalid partition name or extent range")
-        sizes[name] = 0
+        layout[name] = []
         for i in range(first, first + count):
             sectors, kind, _, _ = extents[i]
             if i in used or kind not in (0, 1) or not sectors:
                 raise ValueError("invalid or reused extent")
             used.add(i)
-            sizes[name] += sectors * 512
-    return sizes
+            layout[name].append(extents[i])
+    return layout
+
+
+def read_sizes(stream, slot=0):
+    return {name: sum(row[0] for row in rows) * 512
+            for name, rows in read_layout(stream, slot).items()}
 
 
 def select(sizes, names, suffix):

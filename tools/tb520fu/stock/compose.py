@@ -8,7 +8,7 @@ import tempfile
 
 from inspect_row import BOARD, MIB
 from stage import EXPECTED, filesystem
-from super_plan import DONOR, GROUP_LIMIT, LENOVO, read_sizes
+from super_plan import DONOR, GROUP_LIMIT, LENOVO, read_layout
 
 
 def inputs(hardware, donor):
@@ -52,19 +52,43 @@ def layout(images):
     return args, sizes
 
 
+def compare_contents(stream, images, extents):
+    """Check the actual bytes, not just the advertised logical lengths."""
+    for name, (path, size) in images.items():
+        with path.open("rb") as original:
+            for sectors, kind, sector, device in extents[name + "_a"]:
+                if kind != 0 or device != 0:
+                    raise ValueError("expected a single-device linear mapping")
+                stream.seek(sector * 512)
+                left = sectors * 512
+                while left:
+                    count = min(left, 4 * MIB)
+                    data = stream.read(count)
+                    if len(data) != count or data != original.read(count):
+                        raise ValueError(f"{name}: payload mismatch")
+                    left -= count
+            if original.tell() != size or original.read(1):
+                raise ValueError(f"{name}: incomplete mapping")
+
+
 def compose(hardware, donor, output):
     if output.exists():
         raise FileExistsError(output)
-    args, sizes = layout(inputs(hardware, donor))
+    images = inputs(hardware, donor)
+    args, sizes = layout(images)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         candidate = Path(folder) / "super.img"
         subprocess.run(["lpmake", *args, "--output", candidate], check=True)
         if candidate.stat().st_size != BOARD["super"]:
             raise ValueError("unexpected output size")
         with candidate.open("rb") as stream:
-            for slot in range(3):
-                if read_sizes(stream, slot) != sizes:
+            extents = read_layout(stream)
+            if {k: sum(row[0] for row in rows) * 512 for k, rows in extents.items()} != sizes:
+                raise ValueError("invalid partition sizes")
+            for slot in (1, 2):
+                if read_layout(stream, slot) != extents:
                     raise ValueError(f"invalid partition layout in slot {slot}")
+            compare_contents(stream, images, extents)
         candidate.rename(output)
 
 
