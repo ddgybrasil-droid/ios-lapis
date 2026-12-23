@@ -2,6 +2,9 @@ package dev.lapis.visual;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Insets;
@@ -105,7 +108,7 @@ public final class Lab extends Activity implements GLSurfaceView.Renderer {
     private void setRunning(boolean running) {
         for (android.view.View v : manual) v.setEnabled(!running);
         autoTest.setText(running ? "Стоп" : "Автотест");
-        results.setEnabled(!running && getPreferences(MODE_PRIVATE).contains("lastRun"));
+        results.setEnabled(!running);
         surface.setKeepScreenOn(running);
     }
 
@@ -121,14 +124,40 @@ public final class Lab extends Activity implements GLSurfaceView.Renderer {
 
     private void showReport() {
         String text = getPreferences(MODE_PRIVATE).getString("lastRun", "");
-        new AlertDialog.Builder(this).setTitle("Результаты автотеста")
+        if (text.isEmpty()) {
+            Toast.makeText(this, "Нет отчёта. Запусти «Автотест» и дождись конца 8-го этапа.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Результаты автотеста")
                 .setMessage(text)
                 .setNegativeButton("Закрыть", null)
-                .setPositiveButton("Поделиться", (dialog, which) -> {
-                    Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, text);
-                    startActivity(Intent.createChooser(share, "Отправить результат"));
-                }).show();
+                .setNeutralButton("Поделиться", null)
+                .setPositiveButton("Копировать", null)
+                .show();
+        TextView message = dialog.findViewById(android.R.id.message);
+        if (message != null) message.setTextIsSelectable(true);
+        // Keep the report open when the user cancels sharing or the ROM lacks a chooser.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                getSystemService(ClipboardManager.class).setPrimaryClip(
+                        ClipData.newPlainText("Lapis Visual Lab", text));
+                dialog.setTitle("Отчёт скопирован");
+            } catch (SecurityException e) {
+                Toast.makeText(this, "Зажми текст отчёта и выбери «Выделить всё» → «Копировать».",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, text);
+            try {
+                startActivity(Intent.createChooser(share, "Отправить результат"));
+            } catch (ActivityNotFoundException | SecurityException e) {
+                Toast.makeText(this, "Отправка недоступна. Нажми «Копировать».",
+                        Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private RadioGroup controls(String[] names, int selected, boolean resolution) {
@@ -255,7 +284,7 @@ public final class Lab extends Activity implements GLSurfaceView.Renderer {
             if (run.done()) {
                 Benchmark finished = run;
                 run = null;
-                String text = "Lapis Visual Lab 0.2 · " + width + "×" + height + "\n"
+                String text = "Lapis Visual Lab 0.2.1 · " + width + "×" + height + "\n"
                         + glGetString(GL_RENDERER) + "\n" + finished.report();
                 runOnUiThread(() -> {
                     if (active != finished) return;
