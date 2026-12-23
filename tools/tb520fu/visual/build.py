@@ -24,7 +24,7 @@ def build(tools, android, output, key):
         classes = work / "classes"
         classes.mkdir()
         run("javac", "-encoding", "UTF-8", "--release", "8", "-cp", android,
-            "-d", classes, src / "Lab.java")
+            "-d", classes, src / "Lab.java", src / "Benchmark.java")
         run(tool("d8"), "--min-api", "30", "--lib", android, "--output", work,
             *classes.rglob("*.class"))
         apk = work / "raw.apk"
