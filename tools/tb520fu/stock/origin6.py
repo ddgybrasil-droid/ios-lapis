@@ -177,6 +177,46 @@ def rules(text):
     return lookup
 
 
+def android_metadata(item, path):
+    """Subset of Android 16 libcutils/fs_config.cpp for the three donor mounts."""
+    shell, system, logd = 2000, 1000, 1036
+    bins = ("/system/bin", "/system_ext/bin", "/product/bin")
+    if item.isdir():
+        if path in bins or path.startswith(tuple(p + "/" for p in bins)):
+            item.mode, item.gid = 0o751, shell
+        elif path == "/data":
+            item.mode, item.uid, item.gid = 0o771, system, system
+        elif path == "/storage":
+            item.mode, item.gid = 0o751, 1028
+        elif path == "/mnt":
+            item.gid = system
+        elif path == "/vendor":
+            item.gid = shell
+        return
+    if not item.isfile():
+        return
+    if path == "/system/bin/logd":
+        item.mode, item.uid, item.gid = 0o550, logd, logd
+    elif path == "/system/bin/secilc":
+        item.mode = 0o700
+    elif path == "/system/bin/uncrypt":
+        item.mode = 0o750
+    elif path in ("/system/bin/run-as", "/system/bin/simpleperf_app_runner"):
+        # Don't synthesize capabilities or setuid bits from a Git dump.
+        item.mode, item.gid = 0o750, shell
+    elif path in ("/system/build.prop", "/system/etc/prop.default",
+                  "/system_ext/build.prop", "/product/build.prop"):
+        item.mode = 0o600
+    elif re.fullmatch(r"/(system|system_ext|product)/etc/fs_config_(files|dirs)", path):
+        item.mode = 0o444
+    elif path.startswith("/init"):
+        item.mode, item.gid = 0o750, shell
+    elif path.startswith(tuple(p + "/" for p in bins)):
+        item.mode, item.gid = 0o755, shell
+    elif re.match(r"/(system|system_ext|product)/(app|priv-app|framework)/", path):
+        item.mode = 0o644
+
+
 def label_tar(folder, part, target):
     # mkfs.erofs --tar does not apply --file-contexts to tar members.
     lookup = rules("\n".join((folder / (p + ".contexts")).read_text(encoding="utf8")
@@ -189,6 +229,7 @@ def label_tar(folder, part, target):
         root.pax_headers["SCHILY.xattr.security.selinux"] = lookup(mount.rstrip("/") or "/", False) + "\0"
         dst.addfile(root)
         for item in src:
+            android_metadata(item, mount + item.name)
             label = lookup(mount + item.name, item.isfile())
             item.pax_headers["SCHILY.xattr.security.selinux"] = label + "\0"
             dst.addfile(item, src.extractfile(item) if item.isfile() else None)

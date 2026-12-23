@@ -56,9 +56,27 @@ class OriginTest(unittest.TestCase):
             self.assertEqual(tar.getmember("bin").linkname, "/system/bin")
             self.assertTrue(tar.getmember("vendor").isdir())
             prop = tar.getmember("system/build.prop")
+            self.assertEqual(prop.mode, 0o600)
+            self.assertEqual(tar.getmember("data").uid, 1000)
             self.assertEqual(prop.pax_headers["SCHILY.xattr.security.selinux"],
                              "u:object_r:system_file:s0\0")
             self.assertEqual(tar.extractfile(prop).read(), self.props.replace(b"400", b"340"))
+
+    def test_android_metadata(self):
+        for path, kind, expected in (
+            ("/system/bin", tarfile.DIRTYPE, (0o751, 0, 2000)),
+            ("/system/bin/logd", tarfile.REGTYPE, (0o550, 1036, 1036)),
+            ("/system/bin/secilc", tarfile.REGTYPE, (0o700, 0, 0)),
+            ("/system/bin/run-as", tarfile.REGTYPE, (0o750, 0, 2000)),
+            ("/system_ext/bin/tool", tarfile.REGTYPE, (0o755, 0, 2000)),
+            ("/product/app/test/test.apk", tarfile.REGTYPE, (0o644, 0, 0)),
+            ("/system/bin/link", tarfile.SYMTYPE, (0o777, 0, 0)),
+        ):
+            item = tarfile.TarInfo(path)
+            item.mode, item.type = 0o777, kind
+            origin6.android_metadata(item, path)
+            self.assertEqual((item.mode, item.uid, item.gid), expected, path)
+            self.assertFalse(item.pax_headers)
 
     def test_reject_partial_or_unsafe_archive(self):
         with self.assertRaisesRegex(ValueError, "missing"):
