@@ -217,6 +217,23 @@ def android_metadata(item, path):
         item.mode = 0o644
 
 
+def adapt_init(data):
+    """Drop only these stale autostarts on the pinned DPD2345 + ROW pair."""
+    for block in (
+        b"service EncodeService /vendor/bin/EncodeService\n\tclass main\n\tuser root\n",
+        b"service remosaic_daemon /system/vendor/bin/remosaic_daemon\n"
+        b"    class late_start\n    user camera\n    group camera\n",
+        b"service superreolution /system/bin/superreolution\n"
+        b"    user system\n    group system sdcard_r\n    class late_start\n",
+    ):
+        before, found, after = data.partition(block)
+        if (not found or block in after or (before and not before.endswith(b"\n"))
+                or after.startswith((b" ", b"\t"))):
+            raise ValueError("unexpected init.vivo.rc service definitions")
+        data = before + after
+    return data
+
+
 def label_tar(folder, part, target):
     # mkfs.erofs --tar does not apply --file-contexts to tar members.
     lookup = rules("\n".join((folder / (p + ".contexts")).read_text(encoding="utf8")
@@ -232,7 +249,12 @@ def label_tar(folder, part, target):
             android_metadata(item, mount + item.name)
             label = lookup(mount + item.name, item.isfile())
             item.pax_headers["SCHILY.xattr.security.selinux"] = label + "\0"
-            dst.addfile(item, src.extractfile(item) if item.isfile() else None)
+            if mount + item.name == "/init.vivo.rc":
+                data = adapt_init(src.extractfile(item).read())
+                item.size = len(data)
+                dst.addfile(item, io.BytesIO(data))
+            else:
+                dst.addfile(item, src.extractfile(item) if item.isfile() else None)
 
 
 def pack(folder, part):

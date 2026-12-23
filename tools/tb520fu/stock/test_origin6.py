@@ -62,6 +62,18 @@ class OriginTest(unittest.TestCase):
                              "u:object_r:system_file:s0\0")
             self.assertEqual(tar.extractfile(prop).read(), self.props.replace(b"400", b"340"))
 
+    def test_remove_only_known_missing_autostarts(self):
+        keep = b"service other /system/bin/other\n    class main\n"
+        data = (b"service EncodeService /vendor/bin/EncodeService\n\tclass main\n\tuser root\n"
+                b"service remosaic_daemon /system/vendor/bin/remosaic_daemon\n"
+                b"    class late_start\n    user camera\n    group camera\n"
+                b"service superreolution /system/bin/superreolution\n"
+                b"    user system\n    group system sdcard_r\n    class late_start\n")
+        self.assertEqual(origin6.adapt_init(data + keep), keep)
+        for invalid in (data + data, data + b"    disabled\n", keep):
+            with self.assertRaises(ValueError):
+                origin6.adapt_init(invalid)
+
     def test_android_metadata(self):
         for path, kind, expected in (
             ("/system/bin", tarfile.DIRTYPE, (0o751, 0, 2000)),
