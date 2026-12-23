@@ -62,6 +62,29 @@ class OriginTest(unittest.TestCase):
                              "u:object_r:system_file:s0\0")
             self.assertEqual(tar.extractfile(prop).read(), self.props.replace(b"400", b"340"))
 
+    def test_display_is_nonprivileged_and_product_only(self):
+        self.prepare()
+        target = self.folder / "product-labeled.tar"
+        (self.folder / "product.contexts").write_text("/product(/.*)? u:object_r:system_file:s0\n")
+        with self.assertRaisesRegex(ValueError, "product only"):
+            origin6.label_tar(self.folder, "system", target, b"apk")
+        for path in ("wrong", "app", origin6.DISPLAY_DIR):
+            with tarfile.open(self.folder / "product.tar", "w") as tar:
+                item = tarfile.TarInfo(path)
+                item.type = tarfile.DIRTYPE
+                tar.addfile(item)
+            if path != "app":
+                with self.assertRaisesRegex(ValueError, "already present|missing product"):
+                    origin6.label_tar(self.folder, "product", target, b"apk")
+                continue
+            origin6.label_tar(self.folder, "product", target, b"apk")
+            with tarfile.open(target) as tar:
+                apk = tar.getmember("app/LapisDisplay/LapisDisplay.apk")
+                self.assertEqual(apk.mode, 0o644)
+                self.assertEqual(apk.pax_headers["SCHILY.xattr.security.selinux"],
+                                 "u:object_r:system_file:s0\0")
+                self.assertEqual(tar.extractfile(apk).read(), b"apk")
+
     def test_remove_only_known_missing_autostarts(self):
         keep = b"service other /system/bin/other\n    class main\n"
         data = (b"service EncodeService /vendor/bin/EncodeService\n\tclass main\n\tuser root\n"

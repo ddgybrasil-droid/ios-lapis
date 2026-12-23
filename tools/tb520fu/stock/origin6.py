@@ -234,7 +234,28 @@ def adapt_init(data):
     return data
 
 
-def label_tar(folder, part, target):
+DISPLAY_DIR = "app/LapisDisplay"
+DISPLAY_APK = DISPLAY_DIR + "/LapisDisplay.apk"
+
+
+def display_payload(apk):
+    """Check the locally built input, not a file taken from the donor."""
+    if apk.is_symlink() or not apk.is_file() or not 0 < apk.stat().st_size <= 16 * 1024**2:
+        raise ValueError("expected a local Lapis Display APK")
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "display.apk"
+        data = apk.read_bytes()
+        copy.write_bytes(data)
+        subprocess.run([shutil.which("apksigner") or "apksigner", "verify", copy], check=True)
+        info = subprocess.check_output(["aapt2", "dump", "badging", copy])
+        if not info.startswith(b"package: name='dev.lapis.display' "):
+            raise ValueError("wrong Lapis Display package")
+        return data
+
+
+def label_tar(folder, part, target, display=None):
+    if display is not None and part != "product":
+        raise ValueError("Lapis Display belongs in product only")
     # mkfs.erofs --tar does not apply --file-contexts to tar members.
     lookup = rules("\n".join((folder / (p + ".contexts")).read_text(encoding="utf8")
                              for p in PARTS if p in ("system", part)))
@@ -245,7 +266,13 @@ def label_tar(folder, part, target):
         root.type, root.mode = tarfile.DIRTYPE, 0o755
         root.pax_headers["SCHILY.xattr.security.selinux"] = lookup(mount.rstrip("/") or "/", False) + "\0"
         dst.addfile(root)
+        app_dir = False
         for item in src:
+            if display is not None:
+                if item.name == "app":
+                    app_dir = item.isdir()
+                if item.name == DISPLAY_DIR or item.name.startswith(DISPLAY_DIR + "/"):
+                    raise ValueError("Lapis Display already present")
             android_metadata(item, mount + item.name)
             label = lookup(mount + item.name, item.isfile())
             item.pax_headers["SCHILY.xattr.security.selinux"] = label + "\0"
@@ -255,14 +282,25 @@ def label_tar(folder, part, target):
                 dst.addfile(item, io.BytesIO(data))
             else:
                 dst.addfile(item, src.extractfile(item) if item.isfile() else None)
+        if display is not None:
+            if not app_dir:
+                raise ValueError("missing product/app directory")
+            for name in (DISPLAY_DIR, DISPLAY_APK):
+                item = tarfile.TarInfo(name)
+                if name == DISPLAY_DIR:
+                    item.type, item.mode = tarfile.DIRTYPE, 0o755
+                else:
+                    item.size, item.mode = len(display), 0o644
+                item.pax_headers["SCHILY.xattr.security.selinux"] = lookup(mount + name, item.isfile()) + "\0"
+                dst.addfile(item, io.BytesIO(display) if item.isfile() else None)
 
 
-def pack(folder, part):
+def pack(folder, part, display=None):
     # Run with relative paths for Cygwin builds of erofs-utils.
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         image = Path(tmp) / (part + ".img")
         labeled = Path(tmp) / "labeled.tar"
-        label_tar(folder, part, labeled)
+        label_tar(folder, part, labeled, display)
         subprocess.run([Path(shutil.which("mkfs.erofs") or "mkfs.erofs").resolve(),
                         "--tar=f", "--quiet", "-b4096", image.relative_to(folder).as_posix(),
                         labeled.relative_to(folder).as_posix()], cwd=folder, check=True,
@@ -270,6 +308,12 @@ def pack(folder, part):
         subprocess.run([Path(shutil.which("fsck.erofs") or "fsck.erofs").resolve(), "--extract",
                         image.relative_to(folder).as_posix()],
                        cwd=folder, check=True)
+        if display is not None:
+            embedded = subprocess.check_output([shutil.which("dump.erofs") or "dump.erofs",
+                                                "--cat", "--path=/" + DISPLAY_APK,
+                                                image.relative_to(folder).as_posix()], cwd=folder)
+            if embedded != display:
+                raise ValueError("embedded Lapis Display differs from signed input")
         image.replace(folder / image.name)
 
 
@@ -277,15 +321,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--part", choices=PARTS)
+    parser.add_argument("--display-apk", type=Path, help="include locally built Lapis Display in product")
     parser.add_argument("--phase", choices=("prepare", "pack", "both"), default="both")
     args = parser.parse_args()
     folder = args.folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     selected = [args.part] if args.part else list(PARTS)
+    if args.display_apk and ("product" not in selected or args.phase == "prepare"):
+        parser.error("--display-apk requires packing product")
+    display = display_payload(args.display_apk) if args.display_apk else None
     if args.phase != "pack":
         fetch(f"{API}/files/all_files.sha1/raw?ref={REV}", folder / "all_files.sha1")
         for part in selected:
             prepare(folder, part)
     if args.phase != "prepare":
         for part in selected:
-            pack(folder, part)
+            pack(folder, part, display if part == "product" else None)

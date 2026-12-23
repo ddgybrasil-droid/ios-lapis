@@ -46,11 +46,36 @@ python compose.py /data/hardware /data/origin6 /data/analysis-only.img
 libselinux. В `compose.py` проверяются размеры, копии LP и побайтовое
 совпадение содержимого каждого активного раздела с входным файлом.
 
+## Адаптация для Lenovo и Lapis Display
+
+При упаковке применяется часть [правил AOSP 16](https://android.googlesource.com/platform/system/core/+/refs/tags/android-16.0.0_r1/libcutils/fs_config.cpp)
+для UID/GID и режимов. В образе проверены `/system/bin` (0:2000, 0751),
+`logd` (1036:1036, 0550) и `/system/build.prop` (0:0, 0600). Capabilities
+не восстанавливаются по догадке. Из `/init.vivo.rc` исключены три объявления
+автозапуска без исполняемых файлов в этой паре образов: `EncodeService`,
+`remosaic_daemon` и `superreolution`. Последнее имя не означает, что в
+системе есть работающий апскейлер. Изменение привязано к тексту блоков.
+
+Для варианта с плиткой сначала [соберите Lapis Display](../display/README.md).
+Добавьте Android SDK Build Tools и `dump.erofs` в PATH. После подготовки
+всех tar вместо обычной упаковки выполните:
+
+```sh
+python origin6.py /data/origin6 --phase pack --display-apk /data/LapisDisplay.apk
+python compose.py /data/hardware /data/origin6 /data/display-analysis.img
+```
+
+Используйте только собственную сборку: `apksigner` проверяет корректность
+подписи, но не доверие к автору. Проверяется имя пакета, затем байты из
+`/product/app/LapisDisplay/LapisDisplay.apk` сравниваются с входом.
+Приложение не помещается в `priv-app`. Без `--display-apk` повторная
+упаковка `product` вернёт вариант без плитки.
+
 ## Результат контрольной сборки
 
 Для указанных версий сверены 15 947 обычных файлов донора до адаптации.
 Проверку `fsck.erofs` прошли `system` (9 386 516 480 байт), `product`
-(586 211 328 байт) и `system_ext` (469 987 328 байт). Из готового `system`
+(586 211 328 байт без плитки, 586 235 904 с ней) и `system_ext` (469 987 328 байт). Из готового `system`
 прочитаны свойства OriginOS 6 и плотность 340, найдены `/system/bin/init`
 и `/system/etc/vintf/compatibility_matrix.8.xml`.
 
@@ -62,7 +87,8 @@ libselinux. В `compose.py` проверяются размеры, копии LP
 
 - В Lenovo `vendor/etc/fstab.qcom` есть варианты ext4 и EROFS для `system`,
   `product`, `system_ext`. Требуется сверить с фактическим first-stage ramdisk.
-- Манифест `manifest_pineapple.xml` задаёт FCM 8 и sepolicy 34.0. Наличие
+- [Статическая проверка](COMPAT.md) нашла 22 ссылки без явного назначения
+  `typeattributeset`. Манифест `manifest_pineapple.xml` задаёт FCM 8 и sepolicy 34.0. Наличие
   матрицы и mappings этих версий у донора не заменяет `checkvintf` и
   совместную компиляцию политик. В `system_ext` указан
   `vendor.factory.hardware.vivoatcmd`; нужно проверить реальные зависимости
