@@ -62,8 +62,12 @@ def adapt(part, data):
 def members(sources, part):
     for source, subtree in sources:
         root = f"DPD2345_82394-{REV}-{REV}-{subtree.replace('/', '-')}"
-        prefix = f"{root}/{part}/"
         with gzip.open(source) as stream, tarfile.open(fileobj=stream, mode="r|", bufsize=1024**2) as src:
+            # A subtree cached from the full archive retains the parent export's prefix.
+            parent = f"DPD2345_82394-{REV}-{REV}-{part}"
+            if src.firstmember and src.firstmember.name.startswith(parent + "/"):
+                root = parent
+            prefix = f"{root}/{part}/"
             for entry in src:
                 if entry.isdir() and entry.name in (root, prefix.rstrip("/")):
                     continue

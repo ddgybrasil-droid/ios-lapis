@@ -67,6 +67,18 @@ class OriginTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid path"):
                 self.prepare(path)
 
+    def test_subtree_accepts_original_and_split_export_prefixes(self):
+        archive = self.folder / "app.tar.gz"
+        for suffix in ("system", "system-system-app"):
+            root = f"DPD2345_82394-{origin6.REV}-{origin6.REV}-{suffix}/system/system/"
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.addfile(tarfile.TarInfo(root + "app/example.apk"))
+                tar.addfile(tarfile.TarInfo(root + "bin/example"))
+            entries = origin6.members([(archive, "system/system/app")], "system")
+            self.assertEqual(next(entries)[0], "system/app/example.apk")
+            with self.assertRaisesRegex(ValueError, "wrong subtree"):
+                next(entries)
+
     def test_round_trip_extent_order_and_damage(self):
         original = self.folder / "product.img"
         original.write_bytes(b"a" * 512 + b"b" * 512)
